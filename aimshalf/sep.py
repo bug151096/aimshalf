@@ -69,11 +69,27 @@ class Vtotal:
         return RY_TO_HA * self.rv_down / self.radius
 
 
-def trimming_theta(radius, r_cut, power=TRIM_EXPONENT_DEFAULT, amplitude=1.0):
-    """Theta(r) = A*[1-(r/r_cut)^p]^3, 0 for r >= r_cut."""
+def trimming_theta(radius, r_cut, power=TRIM_EXPONENT_DEFAULT, amplitude=1.0,
+                   r_in=0.0):
+    """
+    Standard DFT-1/2 (r_in = 0):
+        Theta = A*[1-(r/r_cut)^p]^3 for r < r_cut, 0 beyond.
+    Shell DFT-1/2 (r_in > 0, Xue et al. 2018; r_cut plays the role of r_out):
+        Theta = A*{1-[2(r-r_in)/(r_cut-r_in) - 1]^p}^3 for r_in <= r <= r_cut,
+        0 outside. p must be even.
+    """
     r = np.asarray(radius, float)
-    theta = amplitude * np.power(1.0 - np.power(r / r_cut, power), 3)
-    theta[r >= r_cut] = 0.0
+    if r_in <= 0.0:
+        theta = amplitude * np.power(1.0 - np.power(r / r_cut, power), 3)
+        theta[r >= r_cut] = 0.0
+        return theta
+    if r_in >= r_cut:
+        raise ValueError(f"shell trimming needs r_in < r_out (got {r_in}, {r_cut})")
+    if power % 2:
+        raise ValueError(f"shell trimming needs an even power (got {power})")
+    x = 2.0 * (r - r_in) / (r_cut - r_in) - 1.0
+    theta = amplitude * np.power(1.0 - np.power(x, power), 3)
+    theta[(r < r_in) | (r > r_cut)] = 0.0
     return theta
 
 
@@ -91,8 +107,8 @@ class SelfEnergyPotential:
         # (V_ion - V_atom) in Hartree
         self.raw = RY_TO_HA * (vtotal_ion.rv_down - vtotal_atom.rv_down) / self.radius
 
-    def trimmed(self, r_cut, power=TRIM_EXPONENT_DEFAULT, amplitude=1.0):
-        return self.raw * trimming_theta(self.radius, r_cut, power, amplitude)
+    def trimmed(self, r_cut, power=TRIM_EXPONENT_DEFAULT, amplitude=1.0, r_in=0.0):
+        return self.raw * trimming_theta(self.radius, r_cut, power, amplitude, r_in)
 
     def removed_charge_estimate(self):
         """Fit the -q/r tail of the raw SEP; sanity check (~ total charge removed)."""

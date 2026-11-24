@@ -47,6 +47,11 @@ DEFAULTS = {
     "divide_character": None,    # [[species, l, n], ...]: force the number of equal
                                  # nearest neighbours (default: from geometry.in)
     "cut_ranges": None,          # optional per species, e.g. {N: [1.5, 4.0], Al: [2.5, 5.0]}
+    # shell DFT-1/2 (Xue 2018): optimize (r_in, r_out) per channel by coordinate ascent
+    "shell": False,              # False: standard DFT-1/2 (r_in = 0)
+    "shell_rounds": 3,           # max r_in/r_out rounds after the standard r_out
+    "rin_min": 0.0,              # bohr: lower bound of the r_in search
+    "shell_min_width": 0.3,      # bohr: r_out - r_in is never smaller than this
 }
 
 CONFIG_NAMES = ("aimshalf.yaml",)

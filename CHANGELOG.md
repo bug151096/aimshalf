@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.4.0 — 2026-11-24
+
+Shell DFT-1/2 (Xue et al., Comput. Mater. Sci. 153, 493 (2018)); first step towards
+occupation-dependent DFT-1/2.
+
+### Added
+- Shell trimming: `trimming_theta(..., r_in=)`. For r_in > 0,
+  Theta = A{1 - [2(r - r_in)/(r_out - r_in) - 1]^p}^3 on [r_in, r_out], 0 outside.
+  r_in = 0 is the standard function, bit for bit.
+- `shell: true` in aimshalf.yaml: for each channel, (r_in, r_out) maximize the gap by
+  coordinate ascent (`maximize_shell`): standard r_out first, then r_in at fixed r_out
+  and r_out at fixed r_in, up to `shell_rounds` rounds. New keys `shell` (false),
+  `shell_rounds` (3), `rin_min` (0), `shell_min_width` (0.3 bohr).
+- Shell runs go to `rin<r_in>_rout<r_out>/`; runs with r_in = 0 keep the
+  `cut_X.XXX/` names, so finished standard runs are reused. SEP files:
+  `sep_<species>_cut<r_in>-<r_out>.dat`.
+
+### Changed
+- `aimshalf_status.txt` "best so far" names the swept variable (r_cut, r_in or r_out)
+  and its run folder. The `step` column of `aimshalf_results.dat` says what a row
+  varies (`r_in @ r_out=...`); the first two columns are unchanged.
+- With `shell: false` (default), execute behaves as in 0.3.0.
+
+### Validation
+- GaAs (PBE, tight, no SOC, As-p 1/2, fundamental gap): standard r_cut = 3.81 bohr,
+  1.590 eV; shell r_in = 1.34, r_out = 3.37 bohr, 2.087 eV at Gamma (41 aims runs).
+  As-p 1/2 alone overcorrects with a shell; Xue 2018 split the GaAs hole 1/4 Ga + 1/4 As.
+
+
+
 ## 0.3.0 — 2026-10-30
 
 Parity with minushalf: band edges, shared holes, conduction corrections.

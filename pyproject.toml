@@ -1,6 +1,6 @@
 [project]
 name = "aimshalf"
-version = "0.3.0"
+version = "0.4.0"
 description = "DFT-1/2 band gap correction workflow for FHI-aims"
 readme = "README.md"
 authors = [{ name = "Eduardo Afonso Moreira Santos" }]

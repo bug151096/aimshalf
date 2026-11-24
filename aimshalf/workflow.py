@@ -77,7 +77,8 @@ class Progress:
 
     def status(self, state, extra=""):
         elapsed = (time.time() - self.t0) / 60
-        best = (f"r_cut = {self.best[0]:.3f} bohr, gap = {self.best[1]:.4f} eV"
+        best = (f"{self.best[2]} = {self.best[0]:.3f} bohr, gap = {self.best[1]:.4f} eV"
+                + (f"  ({self.best[3]}/)" if self.best[3] else "")
                 if self.best else "-")
         text = (f"STATE        : {state}\n"
                 f"started      : {self.started}\n"
@@ -96,12 +97,14 @@ class Progress:
         tmp.write_text(text)
         tmp.replace(self.status_path)
 
-    def record(self, cut, gap, seconds, state):
+    def record(self, cut, gap, seconds, state, label="r_cut", run=None):
+        """..."""
         self.rows.append((cut, gap, seconds, state, self.step))
         if gap is not None and (self.best is None or gap > self.best[1]):
-            self.best = (cut, gap)
+            self.best = (cut, gap, label, run)
         with open(self.results_path, "w") as fh:
-            fh.write("# r_cut(bohr)   gap(eV)   wall(min)  state    step\n")
+            fh.write("# r(bohr)       gap(eV)   wall(min)  state    step"
+                     "  (r = r_cut; shell: r_in or r_out as the step says)\n")
             for c, g, s, st, sp in sorted(self.rows, key=lambda r: (r[4], r[0])):
                 gs = f"{g:10.4f}" if g is not None else "       nan"
                 fh.write(f"{c:12.3f} {gs} {s/60:10.1f}  {st:7s}  {sp}\n")
@@ -331,7 +334,8 @@ class GapObjective:
     def __init__(self, workdir, species_corrections, runner=None, xc="pb",
                  power=8, amplitude=1.0, use_band_files=False, atom_exe=None,
                  run_timeout=None, cut_resolution=0.01, progress=None,
-                 sep_builder=None, reuse_unverified=False, indirect=True):
+                 sep_builder=None, reuse_unverified=False, indirect=True,
+                 run_name=None, var_label="r_cut"):
         self.workdir = Path(workdir)
         self.species_corrections = species_corrections
         self.runner = runner or AimsRunner()
@@ -344,6 +348,9 @@ class GapObjective:
         self.sep_builder = sep_builder   # callable(run_dir, r_cut) -> {species: sep file}
         self.reuse_unverified = reuse_unverified
         self.indirect = indirect          # False: smallest direct gap (minushalf default)
+        # shell sweeps: run_name(x) -> folder name, var_label = "r_in" / "r_out"
+        self.run_name = run_name          # None: the usual cut_X.XXX
+        self.var_label = var_label
         self.progress.best = None
         if getattr(self.runner, "heartbeat", "absent") is None:
             self.runner.heartbeat = lambda: self.progress.status("RUNNING")
@@ -385,7 +392,8 @@ class GapObjective:
         if r_cut in self.cache:
             return self.cache[r_cut]
         pg = self.progress
-        name = f"cut_{r_cut:.3f}"
+        name = self.run_name(r_cut) if self.run_name else f"cut_{r_cut:.3f}"
+        self._last_name = name
         run_dir = self.workdir / name
         staging = self.workdir / f".staging_{name}"
         n = len(self.cache) + 1
@@ -398,7 +406,7 @@ class GapObjective:
             self._build_inputs(staging, r_cut)
         except (RuntimeError, ValueError, FileNotFoundError) as err:
             shutil.rmtree(staging, ignore_errors=True)
-            pg.log(f"{self._tag()}run {n}: r_cut = {r_cut:.3f} bohr  could not build "
+            pg.log(f"{self._tag()}run {n}: {self.var_label} = {r_cut:.3f} bohr  could not build "
                    f"inputs: {err}")
             return self._store(r_cut, None, 0.0, "failed")
         fp = make_fingerprint(staging, getattr(self.runner, "command", []))
@@ -410,7 +418,7 @@ class GapObjective:
                 try:
                     gap = self._gap(run_dir)
                     shutil.rmtree(staging)
-                    pg.log(f"{self._tag()}run {n}: r_cut = {r_cut:.3f} bohr  reused "
+                    pg.log(f"{self._tag()}run {n}: {self.var_label} = {r_cut:.3f} bohr  reused "
                            f"{name}/ ({why})  ->  gap = {gap:.4f} eV")
                     return self._store(r_cut, gap, 0.0, "reused")
                 except Exception as err:
@@ -421,19 +429,19 @@ class GapObjective:
         write_fingerprint(run_dir, fp)
 
         # 3. run aims
-        pg.current = f"aims run {n}, r_cut = {r_cut:.3f} bohr (since {pg._now()})"
+        pg.current = f"aims run {n}, {self.var_label} = {r_cut:.3f} bohr (since {pg._now()})"
         pg.status("RUNNING")
-        pg.log(f"{self._tag()}run {n}: r_cut = {r_cut:.3f} bohr  started in {name}/")
+        pg.log(f"{self._tag()}run {n}: {self.var_label} = {r_cut:.3f} bohr  started in {name}/")
         try:
             stdout = self.runner.run(str(run_dir), self.run_timeout)
             gap = self._gap(run_dir, stdout)
         except (AimsRunError, RuntimeError, ValueError, OSError) as err:
             dt = time.time() - t0
-            pg.log(f"{self._tag()}run {n}: r_cut = {r_cut:.3f} bohr  FAILED after "
+            pg.log(f"{self._tag()}run {n}: {self.var_label} = {r_cut:.3f} bohr  FAILED after "
                    f"{dt/60:.1f} min: {err}")
             return self._store(r_cut, None, dt, "failed")
         dt = time.time() - t0
-        pg.log(f"{self._tag()}run {n}: r_cut = {r_cut:.3f} bohr  finished in {dt/60:.1f} min"
+        pg.log(f"{self._tag()}run {n}: {self.var_label} = {r_cut:.3f} bohr  finished in {dt/60:.1f} min"
                f"  ->  gap = {gap:.4f} eV")
         return self._store(r_cut, gap, dt, "ok")
 
@@ -441,7 +449,8 @@ class GapObjective:
         pg = self.progress
         pg.n_done += 1
         pg.current = "-"
-        pg.record(r_cut, gap, seconds, state)
+        pg.record(r_cut, gap, seconds, state, self.var_label,
+                  getattr(self, "_last_name", None))
         pg.status("RUNNING")
         value = gap if gap is not None else float("-inf")
         self.cache[r_cut] = value
@@ -513,6 +522,60 @@ def maximize_gap(objective, lo=1.0, hi=5.0, tol=0.05, max_iter=25,
         reason += "; WARNING: optimum at the edge of the search range"
     return best[0], best[1], objective.history, reason
 
+def maximize_shell(make_objective, channel, lo, hi, rin_min=0.0, min_width=0.3,
+                   rounds=3, tol=0.05, coarse_points=0, gap_tol=0.005, max_iter=25,
+                   log=print):
+    """
+    Shell DFT-1/2 for one channel: maximize gap(r_in, r_out) by coordinate ascent.
+      0. r_in = 0, optimize r_out on [lo, hi]                  (= standard DFT-1/2)
+      1. r_out fixed, optimize r_in on [rin_min, r_out - min_width]
+      2. r_in fixed, optimize r_out on [max(lo, r_in + min_width), hi]
+      repeat 1-2 until r_in and r_out both move less than `tol`, or `rounds` rounds.
+    If no r_in > 0 beats the current gap by more than `gap_tol`, r_in stays as it is
+    (after step 0 that means the standard result).
+    make_objective(vary, ch) -> one-variable objective (as GapObjective):
+      vary = "cut" -> the variable is r_out, ch["rin"] is fixed
+      vary = "rin" -> the variable is r_in,  ch["cut"] is fixed
+    Returns (r_in, r_out, gap, steps), steps = [(label, r_in, r_out, gap), ...].
+    """
+    kw = dict(tol=tol, max_iter=max_iter, coarse_points=coarse_points, gap_tol=gap_tol)
+    rin = 0.0
+    rout, gap, _, why = maximize_gap(make_objective("cut", dict(channel, rin=0.0)),
+                                     lo, hi, **kw)
+    steps = [("r_out (r_in = 0)", rin, rout, gap)]
+    log(f"shell: r_in = 0 -> r_out = {rout:.3f} bohr, gap = {gap:.4f} eV ({why})")
+    for k in range(1, rounds + 1):
+        hi_in = rout - min_width
+        if hi_in - rin_min < 2 * tol:
+            log(f"shell: r_out = {rout:.3f} bohr leaves no room for r_in; stop")
+            break
+        new_rin, g, _, why = maximize_gap(make_objective("rin", dict(channel, cut=rout)),
+                                          rin_min, hi_in, **kw)
+        steps.append((f"round {k}: r_in", new_rin, rout, g))
+        log(f"shell round {k}: r_out = {rout:.3f} fixed -> r_in = {new_rin:.3f} bohr, "
+            f"gap = {g:.4f} eV ({why})")
+        if g <= gap + gap_tol:
+            log(f"shell: r_in does not raise the gap by more than gap_tol = {gap_tol} eV; "
+                f"keep r_in = {rin:.3f} bohr")
+            break
+        d_in = abs(new_rin - rin)
+        rin, gap = new_rin, g
+        new_rout, g, _, why = maximize_gap(make_objective("cut", dict(channel, rin=rin)),
+                                           max(lo, rin + min_width), hi, **kw)
+        steps.append((f"round {k}: r_out", rin, new_rout, g))
+        log(f"shell round {k}: r_in = {rin:.3f} fixed -> r_out = {new_rout:.3f} bohr, "
+            f"gap = {g:.4f} eV ({why})")
+        d_out = abs(new_rout - rout)
+        if g > gap:
+            rout, gap = new_rout, g
+        if d_in < tol and d_out < tol:
+            log(f"shell: converged (r_in and r_out moved < {tol} bohr)")
+            break
+    else:
+        log(f"shell: stopped after rounds = {rounds}; r_in/r_out may not be converged")
+    log(f"shell result: r_in = {rin:.3f}, r_out = {rout:.3f} bohr, gap = {gap:.4f} eV")
+    return rin, rout, gap, steps
+
 
 # =============================================================================
 # Automatic correction selection + minushalf-style channel-by-channel cuts
@@ -578,19 +641,23 @@ def write_species_sep(run_dir, species, chans, xc="pb", power=8, amplitude=1.0,
         amp = -abs(amplitude) if cond else amplitude
         vt_n, vt_i = _vtotals(species, ch["l"], ch["dq"], xc, atom_exe)
         sep = SelfEnergyPotential(vt_n, vt_i)
-        v = sep.trimmed(ch["cut"], power, amp)
+        v = sep.trimmed(ch["cut"], power, amp, ch.get("rin", 0.0))
         if radius is None:
             radius, total = sep.radius, v.copy()
         else:
             total += np.interp(radius, sep.radius, v)
-        desc.append(f"{L_NAME[ch['l']]}: dq={ch['dq']:.4f} r_cut={ch['cut']:.3f}"
+        desc.append(f"{L_NAME[ch['l']]}: dq={ch['dq']:.4f} "
+                    + (f"r_in={ch['rin']:.3f} r_out={ch['cut']:.3f}" if ch.get("rin", 0.0) > 0
+                       else f"r_cut={ch['cut']:.3f}")
                     + (" conduction (A<0)" if cond else ""))
     tag = lambda c: ("c" if c.get("conduction") else "") + L_NAME[c["l"]]
+    # r_in > 0 (shell) adds "<r_in>-" before the cut; r_in = 0 keeps the old names
+    cuts = lambda c: (f"{c['rin']:.3f}-" if c.get("rin", 0.0) > 0 else "") + f"{c['cut']:.3f}"
     if len(chans) == 1:
         c0 = chans[0]
-        name = f"sep_{species}_{'c' if c0.get('conduction') else ''}cut{c0['cut']:.3f}.dat"
+        name = f"sep_{species}_{'c' if c0.get('conduction') else ''}cut{cuts(c0)}.dat"
     else:
-        name = f"sep_{species}_" + "_".join(f"{tag(c)}{c['cut']:.3f}" for c in chans) + ".dat"
+        name = f"sep_{species}_" + "_".join(f"{tag(c)}{cuts(c)}" for c in chans) + ".dat"
     path = Path(run_dir) / name
     rmax = max(c["cut"] for c in chans)
     mask = radius >= 1e-4
@@ -609,11 +676,12 @@ def write_species_sep(run_dir, species, chans, xc="pb", power=8, amplitude=1.0,
 
 
 def make_channel_builder(fixed, active, xc="pb", power=8, amplitude=1.0,
-                         atom_exe=None):
+                         atom_exe=None, vary="cut"):
     """sep_builder for GapObjective: fixed channels keep their cut, the active
-    channel takes the trial r_cut."""
+    channel takes the trial value in key `vary`: "cut" (r_cut / r_out) or
+    "rin" (shell inner radius); its other keys stay as given."""
     def build(run_dir, r_cut):
-        chans = [dict(c) for c in fixed] + [dict(active, cut=r_cut)]
+        chans = [dict(c) for c in fixed] + [dict(active, **{vary: r_cut})]
         by_sp = {}
         for c in chans:
             by_sp.setdefault(c["species"], []).append(c)

@@ -230,7 +230,8 @@ def cmd_execute(args):
     import time
     from .workflow import (GapObjective, maximize_gap, AimsRunner, Progress,
                            channels_from_corrections, channel_label,
-                           make_channel_builder, run_pbe_reference, select_channels)
+                           make_channel_builder, run_pbe_reference, select_channels,
+                           maximize_shell)
     from .config import load_config
 
     cfg, path = load_config(getattr(args, "config", None), start_dir=args.dir or ".")
@@ -285,6 +286,9 @@ def cmd_execute(args):
            + (f" (per species: {cut_ranges})" if cut_ranges else "")
            + f", coarse points {coarse_points}, tol {tol} bohr, gap_tol {cfg['gap_tol']} eV")
     pg.log("watch progress:  cat aimshalf_status.txt   |   tail -f aimshalf_execute.log")
+    if cfg["shell"]:
+        pg.log(f"shell DFT-1/2: (r_in, r_out) per channel, up to {cfg['shell_rounds']} rounds, "
+               f"r_in >= {cfg['rin_min']}, r_out - r_in >= {cfg['shell_min_width']} bohr")
     pg.status("RUNNING")
 
     runner = AimsRunner(aims_cmd.split(), finish_grace=cfg["finish_grace"])
@@ -323,21 +327,52 @@ def cmd_execute(args):
                        f"r_cut in [{lo}, {hi}] bohr" +
                        (f"; fixed: " + ", ".join(f"{channel_label(c)} @ {c['cut']:.3f}"
                                                  for c in fixed) if fixed else ""))
-            pg.step = f"{i}/{len(channels)} {lab}" if multi else ""
-            obj = GapObjective(step_dir, None, runner=runner, xc=xc,
-                               use_band_files=use_band_files,
-                               run_timeout=timeout,
-                               cut_resolution=cfg["cut_resolution"], progress=pg,
-                               reuse_unverified=cfg["reuse_unverified"],
-                               indirect=cfg["indirect"],
-                               sep_builder=make_channel_builder(
-                                   fixed, ch, xc, cfg["power"], cfg["amplitude"]))
-            cut, gap, history, reason = maximize_gap(
-                obj, lo, hi, tol=tol, coarse_points=coarse_points,
-                gap_tol=cfg["gap_tol"], max_iter=cfg["max_iter"])
-            pg.log(f"{lab}: optimal r_cut = {cut:.3f} bohr, gap = {gap:.4f} eV ({reason})")
-            fixed.append(dict(ch, cut=cut))
-            results.append((lab, ch["dq"], cut, gap))
+            base_step = f"{i}/{len(channels)} {lab}" if multi else ""
+            pg.step = base_step
+
+            def make_obj(vary, cur, fixed=fixed, step_dir=step_dir, base_step=base_step):
+                """GapObjective for one variable of the active channel `cur`:
+                vary="cut" -> r_cut / r_out (cur["rin"] fixed), vary="rin" -> r_in
+                (cur["cut"] fixed). r_in = 0 runs keep the standard cut_X.XXX names,
+                so finished standard runs are reused."""
+                if vary == "rin":
+                    R = cur["cut"]
+                    name = lambda x, R=R: (f"cut_{R:.3f}" if x <= 0
+                                           else f"rin{x:.3f}_rout{R:.3f}")
+                    label, note = "r_in", f"r_in @ r_out={R:.3f}"
+                else:
+                    r0 = cur.get("rin", 0.0)
+                    name = None if r0 <= 0 else (lambda x, r0=r0: f"rin{r0:.3f}_rout{x:.3f}")
+                    label = "r_cut" if r0 <= 0 else "r_out"
+                    note = "" if r0 <= 0 else f"r_out @ r_in={r0:.3f}"
+                pg.step = " ".join(s for s in (base_step, note) if s)
+                return GapObjective(step_dir, None, runner=runner, xc=xc,
+                                    use_band_files=use_band_files,
+                                    run_timeout=timeout,
+                                    cut_resolution=cfg["cut_resolution"], progress=pg,
+                                    reuse_unverified=cfg["reuse_unverified"],
+                                    indirect=cfg["indirect"],
+                                    sep_builder=make_channel_builder(
+                                        fixed, cur, xc, cfg["power"], cfg["amplitude"],
+                                        vary=vary),
+                                    run_name=name, var_label=label)
+
+            if cfg["shell"]:
+                rin, cut, gap, _ = maximize_shell(
+                    make_obj, ch, lo, hi, rin_min=cfg["rin_min"],
+                    min_width=cfg["shell_min_width"], rounds=cfg["shell_rounds"],
+                    tol=tol, coarse_points=coarse_points, gap_tol=cfg["gap_tol"],
+                    max_iter=cfg["max_iter"], log=pg.log)
+                pg.log(f"{lab}: optimal shell r_in = {rin:.3f}, r_out = {cut:.3f} bohr, "
+                       f"gap = {gap:.4f} eV")
+            else:
+                rin = 0.0
+                cut, gap, history, reason = maximize_gap(
+                    make_obj("cut", ch), lo, hi, tol=tol, coarse_points=coarse_points,
+                    gap_tol=cfg["gap_tol"], max_iter=cfg["max_iter"])
+                pg.log(f"{lab}: optimal r_cut = {cut:.3f} bohr, gap = {gap:.4f} eV ({reason})")
+            fixed.append(dict(ch, cut=cut, rin=rin))
+            results.append((lab, ch["dq"], rin, cut, gap))
     except KeyboardInterrupt:
         pg.log("interrupted by user (Ctrl-C / job killed)")
         pg.status("FAILED", "reason       : interrupted; run the same command again to "
@@ -348,8 +383,11 @@ def cmd_execute(args):
         pg.status("FAILED", f"reason       : {err}")
         raise
 
-    summary = "  +  ".join(f"{lab} (dq {dq:.3f}) r_cut = {cut:.3f}" for lab, dq, cut, _ in results)
-    final_gap = results[-1][3]
+    summary = "  +  ".join(
+        f"{lab} (dq {dq:.3f}) " + (f"r_in = {rin:.3f}, r_out = {cut:.3f}" if rin > 0
+                                   else f"r_cut = {cut:.3f}")
+        for lab, dq, rin, cut, _ in results)
+    final_gap = results[-1][4]
     pg.log(f"RESULT: {summary}  ->  gap = {final_gap:.4f} eV")
     pg.status("DONE", f"RESULT       : {summary}\n"
                       f"final gap    : {final_gap:.4f} eV")

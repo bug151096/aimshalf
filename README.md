@@ -110,6 +110,14 @@ and states numbered as `band-gap` prints them), and `vbm_characters` / `cbm_char
 With several channels, each gets its own atomic calculation and its own r_cut, optimized
 one after another (later channels keep the earlier cuts fixed), as in minushalf.
 
+**Shell DFT-1/2** (Xue et al. 2018): with `shell: true`, each channel's SEP is trimmed to
+a shell [r_in, r_out] instead of a sphere, so the region near the core, where the
+conduction electron often sits, is left uncorrected. Both radii maximize the gap: the
+standard r_out first (r_in = 0), then r_in and r_out alternately, up to `shell_rounds`
+rounds (`rin_min`, `shell_min_width` bound the search). If no r_in > 0 raises the gap by
+more than `gap_tol`, the standard result is kept. This costs about 3-4 times a standard
+run.
+
 ## Output
 
 | File / folder | Content |
@@ -121,6 +129,7 @@ one after another (later channels keep the earlier cuts fixed), as in minushalf.
 | `stepN_<species>-<l>[-cond]/` | multi-channel runs, one folder per channel (`-cond`: conduction) |
 | `pbe_ref/` | plain-PBE reference (automatic mode); `vbm_character.txt` |
 | `stale_*` | runs set aside because their inputs changed (never deleted) |
+| `rin<r_in>_rout<r_out>/` | shell runs (`shell: true`); runs with r_in = 0 keep the `cut_X.XXX/` name |
 
 `scripts/compare_cuts.py` (drop it in the folder and run it) plots gap vs r_cut and the
 band structures of all cuts; `scripts/aims_bands_cut.py` plots one calculation.
