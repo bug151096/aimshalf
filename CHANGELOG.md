@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+- Installation and User Guides are now Markdown (`docs/INSTALL.md`, `docs/USER_GUIDE.md`);
+  the PDFs are built from them with `python docs/build_guides.py` (`pip install -e ".[docs]"`).
+- Guides updated to 0.4.0: GitHub URL, folder name `aimshalf`, `git checkout v0.4.0`,
+  27 tests; new User Guide section on shell DFT-1/2 (7.2, example 9.6, configuration keys).
+- README: system requirements and `git clone` in the installation section; shell DFT-1/2
+  removed from "Not implemented".
+- `examples/aimshalf.yaml`: shell DFT-1/2 keys.
+
 ## 0.4.0 — 2026-11-24
 
 Shell DFT-1/2 (Xue et al., Comput. Mater. Sci. 153, 493 (2018)); first step towards

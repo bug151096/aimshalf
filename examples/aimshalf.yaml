@@ -38,6 +38,12 @@ gap_tol: 0.005            # eV: stop when the top of gap(r_cut) is this flat
 max_iter: 12              # golden-section steps after the coarse scan
 cut_resolution: 0.01      # cuts are rounded to this; a cut is never run twice
 
+# --- shell DFT-1/2 (Xue et al. 2018) ----------------------------------------------
+shell: false              # true: trim each SEP to a shell [r_in, r_out], both optimized
+shell_rounds: 3           # max r_in / r_out rounds after the standard r_out
+rin_min: 0.0              # bohr: lower bound of the r_in search
+shell_min_width: 0.3      # bohr: r_out - r_in is never smaller than this
+
 # --- gap and potential -------------------------------------------------------------
 use_band_files: true      # gap on the band path (band*.out); needs 'output band' lines
 power: 8                  # trimming exponent of Theta(r)

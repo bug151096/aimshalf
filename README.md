@@ -23,7 +23,22 @@ in five source files.
 
 ## Installation
 
+Step-by-step guides: [Installation Guide](docs/INSTALL.md) and [User Guide](docs/USER_GUIDE.md)
+(also as PDF in `docs/`).
+
+**Requirements:** Linux (x86-64); Python ≥ 3.9 with `venv`; git; `gfortran` and `make`
+(atomic solver); for the FHI-aims build, its usual tool chain (CMake, Fortran/C compilers,
+MPI, BLAS/LAPACK/ScaLAPACK). On Ubuntu/Debian:
+
 ```bash
+sudo apt install python3-venv python3-full git gfortran make cmake \
+    openmpi-bin libopenmpi-dev libscalapack-openmpi-dev liblapack-dev libblas-dev
+```
+
+On a cluster, load the equivalent modules instead (e.g. `module load gcc openmpi cmake`).
+
+```bash
+git clone https://github.com/bug151096/aimshalf.git && cd aimshalf
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e .          # aimshalf command + numpy, pyyaml
 make atom                 # builds the atomic solver atom/atmhalf (needs gfortran)
@@ -162,7 +177,7 @@ band structures of all cuts; `scripts/aims_bands_cut.py` plots one calculation.
 - Differences from minushalf: r_cut found by coarse scan + golden-section search instead
   of Nelder-Mead from a guess; the character of a degenerate band edge is summed over
   the degenerate states; orbitals empty in the free atom are dropped instead of failing.
-- Not implemented: shell DFT-1/2, occupation-dependent DFT-1/2.
+- Not implemented: occupation-dependent DFT-1/2.
 
 ## Repository layout
 
@@ -170,6 +185,7 @@ band structures of all cuts; `scripts/aims_bands_cut.py` plots one calculation.
 aimshalf/     Python package (sep, atom_runner, aims_io, workflow, config, cli)
 atom/         ATOM solver from minushalf (GPL) + per-element INP inputs
 fhiaims/      FHI-aims hook installer, module source, install tests
+docs/         Installation and User Guides (Markdown sources + PDF, build_guides.py)
 examples/     annotated aimshalf.yaml
 scripts/      drop-in plotting scripts
 tests/        pytest suite (+ synthetic aims outputs)
